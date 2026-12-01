@@ -44,6 +44,18 @@ jobs:
         run: |
           import os
           import sys
+          from pathlib import Path
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          script = workspace / "send_feishu.py"
+
+          if not script.is_file():
+              print("❌ 仓库根目录未找到 send_feishu.py，请检查文件路径")
+              sys.exit(1)
+
+          os.chdir(workspace)
+          sys.path.insert(0, str(workspace))
+
           import send_feishu
 
           app_id = os.environ.get("FEISHU_APP_ID")
@@ -68,4 +80,4 @@ jobs:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
         run: |
-          python send_feishu.py       
+          python send_feishu.py  
