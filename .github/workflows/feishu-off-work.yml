@@ -2,17 +2,11 @@ name: 飞书下班祝福
 
 on:
   workflow_dispatch:
-    inputs:
-      send_messages:
-        description: '发送真实群消息（仅测试 Token 时不要勾选）'
-        required: false
-        default: false
-        type: boolean
 
 jobs:
   send-off-work:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 5
 
     steps:
       - name: 获取仓库代码
@@ -25,59 +19,120 @@ jobs:
 
       - name: 安装依赖
         run: |
-          python -m pip install --upgrade pip
           python -m pip install requests          
 
-      - name: 检查触发信息
-        run: |
-          echo "🔍 触发方式: ${{ github.event_name }}"
-          echo "🔍 触发时间(UTC): $(date -u)"
-          echo "🔍 Workflow 名称: ${{ github.workflow }}"
-          echo "🔍 Run ID: ${{ github.run_id }}"          
-
-      - name: 仅验证真实 Token（不发送消息）
-        if: ${{ !inputs.send_messages }}
+      - name: 同轮对照检查（不发送消息）
         shell: python
         env:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
         run: |
           import os
+          import re
           import sys
-          from pathlib import Path
+          import time
+          from datetime import datetime, timezone
 
-          workspace = Path(os.environ["GITHUB_WORKSPACE"])
-          script = workspace / "send_feishu.py"
+          import requests
 
-          if not script.is_file():
-              print("❌ 仓库根目录未找到 send_feishu.py，请检查文件路径")
-              sys.exit(1)
+          url = (
+              "https://open.feishu.cn/open-apis/"
+              "auth/v3/tenant_access_token/internal"
+          )
 
-          os.chdir(workspace)
-          sys.path.insert(0, str(workspace))
-
-          import send_feishu
-
-          app_id = os.environ.get("FEISHU_APP_ID")
-          app_secret = os.environ.get("FEISHU_APP_SECRET")
+          app_id = os.environ.get("FEISHU_APP_ID", "")
+          app_secret = os.environ.get("FEISHU_APP_SECRET", "")
 
           if not app_id or not app_secret:
               print("❌ 缺少 FEISHU_APP_ID 或 FEISHU_APP_SECRET")
               sys.exit(1)
 
-          print("🔑 验证真实 Token，不发送群消息...")
-          token = send_feishu.get_token(app_id, app_secret)
+          print("UTC 时间:", datetime.now(timezone.utc).isoformat())
+          print("本次仅诊断，不发送群消息，不输出凭据或响应正文")
 
-          if not isinstance(token, str) or not token.strip():
-              print("❌ 未获取到有效 Token")
-              sys.exit(1)
+          # 只报告是否存在首尾空白，不输出值，也不自动修改凭据。
+          print("App ID 存在首尾空白:", app_id != app_id.strip())
+          print("App Secret 存在首尾空白:", app_secret != app_secret.strip())
 
-          print("✅ Token 获取成功；本次测试结束，未发送群消息")          
+          def check(label, payload):
+              print()
+              print("=" * 40)
+              print(label)
 
-      - name: 发送消息
-        if: ${{ inputs.send_messages }}
-        env:
-          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
-          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
-        run: |
-          python send_feishu.py      
+              try:
+                  response = requests.post(
+                      url,
+                      json=payload,
+                      timeout=(10, 30),
+                      allow_redirects=False,
+                  )
+              except requests.RequestException as exc:
+                  print("网络异常类型:", type(exc).__name__)
+                  return
+
+              print("HTTP 状态:", response.status_code)
+
+              content_type = response.headers.get(
+                  "Content-Type", ""
+              ).split(";", 1)[0].strip().lower()
+
+              if content_type not in {
+                  "application/json",
+                  "text/plain",
+                  "text/html",
+                  "application/problem+json",
+              }:
+                  content_type = "其他或未提供"
+
+              print("响应类型:", content_type)
+              print("响应长度:", len(response.content), "字节")
+
+              # 仅输出格式受限的追踪标识，便于后续联系平台支持。
+              for header in ("X-Request-Id", "X-Tt-Logid"):
+                  value = response.headers.get(header, "")
+                  if (
+                      re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", value)
+                      and app_id not in value
+                      and app_secret not in value
+                  ):
+                      print(header + ":", value)
+
+              try:
+                  data = response.json()
+              except ValueError:
+                  print("响应不是 JSON；不输出原始正文")
+                  return
+
+              if not isinstance(data, dict):
+                  print("JSON 结构不是对象")
+                  return
+
+              code = data.get("code")
+              print(
+                  "业务错误码:",
+                  code if type(code) is int else "缺失或格式异常"
+              )
+
+              token = data.get("tenant_access_token")
+              valid_token = (
+                  200 <= response.status_code < 300
+                  and code == 0
+                  and isinstance(token, str)
+                  and bool(token.strip())
+              )
+              print("是否获取到有效 Token:", valid_token)
+
+          check("A：空参数请求", {})
+          time.sleep(2)
+
+          check(
+              "B：真实凭据请求",
+              {"app_id": app_id, "app_secret": app_secret},
+          )
+          time.sleep(2)
+
+          check("C：再次空参数请求", {})
+
+          print()
+          print("诊断结束，未发送消息。")
+          print("步骤绿色仅代表诊断执行完成，不代表 Token 验证成功。")          
