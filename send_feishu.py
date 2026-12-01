@@ -228,11 +228,16 @@ WEEKEND_MESSAGES = [
 def get_token(app_id, app_secret):
     import time
 
-    url = (
-        "https://open.feishu.cn/open-apis/"
-        "auth/v3/tenant_access_token/internal"
-    )
-    payload = {"app_id": app_id, "app_secret": app_secret}
+    url = "https://accounts.feishu.cn/oauth/v3/token"
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+    }
+    payload = {
+        "grant_type": "client_credentials",
+        "client_id": app_id,
+        "client_secret": app_secret,
+    }
+
     max_attempts = 3
 
     def fail(reason):
@@ -245,73 +250,67 @@ def get_token(app_id, app_secret):
         try:
             response = requests.post(
                 url,
-                json=payload,
-                timeout=(10, 30),  # 连接超时、读取超时
+                headers=headers,
+                data=payload,
+                timeout=(10, 30),
                 allow_redirects=False,
             )
         except (requests.Timeout, requests.ConnectionError) as exc:
-            # 只打印异常类型，不输出请求内容或密钥
             retry_reason = f"网络请求异常（{type(exc).__name__}）"
         except requests.RequestException as exc:
             fail(f"请求异常（{type(exc).__name__}）")
         else:
             status = response.status_code
-
-            # 不输出响应正文，避免意外泄露令牌或其他敏感信息
-            raw_type = response.headers.get("Content-Type", "")
-            content_type = (
-                raw_type.split(";", 1)[0].strip().lower()
-            )
-            if content_type not in {
-                "application/json",
-                "text/html",
-                "text/plain",
-                "application/problem+json",
-            }:
-                content_type = "其他或未提供"
-
-            summary = (
-                f"HTTP={status}, "
-                f"Content-Type={content_type}, "
-                f"响应长度={len(response.content)} 字节"
-            )
+            content_type = response.headers.get(
+                "Content-Type", ""
+            ).split(";", 1)[0].strip().lower()
 
             if status == 429 or 500 <= status <= 599:
-                retry_reason = f"接口限流或服务端异常；{summary}"
-
+                retry_reason = (
+                    f"接口限流或服务端异常；HTTP={status}, "
+                    f"Content-Type={content_type or '未提供'}, "
+                    f"响应长度={len(response.content)} 字节"
+                )
             elif not 200 <= status < 300:
-                fail(f"HTTP 状态异常；{summary}")
-
+                fail(
+                    f"HTTP 状态异常；HTTP={status}, "
+                    f"Content-Type={content_type or '未提供'}, "
+                    f"响应长度={len(response.content)} 字节"
+                )
             else:
                 try:
                     data = response.json()
                 except ValueError:
-                    retry_reason = f"接口返回了空内容或非 JSON；{summary}"
+                    retry_reason = (
+                        f"接口返回非 JSON；HTTP={status}, "
+                        f"Content-Type={content_type or '未提供'}, "
+                        f"响应长度={len(response.content)} 字节"
+                    )
                 else:
                     if not isinstance(data, dict):
-                        fail(f"JSON 结构异常，预期为对象；{summary}")
+                        fail("接口返回 JSON，但结构不是对象")
 
                     code = data.get("code")
                     if code != 0:
-                        # 仅输出数字错误码，不输出可能包含敏感信息的正文
-                        safe_code = (
-                            str(code)
-                            if type(code) is int
-                            else "缺失或格式异常"
-                        )
                         fail(
-                            f"飞书业务错误码={safe_code}；{summary}。"
-                            "请根据错误码检查应用配置或权限"
+                            "飞书业务错误 "
+                            f"code={code}, "
+                            f"error={data.get('error', '未提供')}, "
+                            f"error_description={data.get('error_description', '未提供')}"
                         )
 
-                    token = data.get("tenant_access_token")
+                    token = data.get("access_token")
                     if not isinstance(token, str) or not token.strip():
-                        fail("接口返回成功，但缺少有效 tenant_access_token")
+                        fail("接口返回成功，但缺少 access_token")
 
+                    print(
+                        "✅ 新版 Token 获取成功，有效期："
+                        f"{data.get('expires_in', '未知')} 秒"
+                    )
                     return token
 
         if attempt < max_attempts:
-            delay = 2 ** attempt  # 分别等待 2 秒、4 秒
+            delay = 2 ** attempt
             print(
                 f"⚠️ {retry_reason}；"
                 f"{delay} 秒后重试（{attempt}/{max_attempts}）"
