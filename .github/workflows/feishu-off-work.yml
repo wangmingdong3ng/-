@@ -6,7 +6,7 @@ on:
 jobs:
   send-off-work:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
       - name: 获取仓库代码
@@ -22,33 +22,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install requests          
 
-      - name: 验证新版 Token（不发送消息）
-        shell: python
+      - name: 检查触发信息
+        run: |
+          echo "🔍 触发方式: ${{ github.event_name }}"
+          echo "🔍 触发时间(UTC): $(date -u)"
+          echo "🔍 Workflow 名称: ${{ github.workflow }}"
+          echo "🔍 Run ID: ${{ github.run_id }}"          
+
+      - name: 发送消息
         env:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
         run: |
-          import os
-          import sys
-          from pathlib import Path
-
-          workspace = Path(os.environ["GITHUB_WORKSPACE"])
-          os.chdir(workspace)
-          sys.path.insert(0, str(workspace))
-
-          import send_feishu
-
-          app_id = os.environ.get("FEISHU_APP_ID")
-          app_secret = os.environ.get("FEISHU_APP_SECRET")
-
-          if not app_id or not app_secret:
-              print("❌ 缺少 FEISHU_APP_ID 或 FEISHU_APP_SECRET")
-              sys.exit(1)
-
-          token = send_feishu.get_token(app_id, app_secret)
-
-          if not isinstance(token, str) or not token.strip():
-              print("❌ 未获取到有效 Token")
-              sys.exit(1)
-
-          print("✅ 脚本级 Token 验证通过；本次未发送群消息")  
+          python send_feishu.py          
