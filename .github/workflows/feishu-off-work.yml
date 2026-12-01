@@ -2,13 +2,21 @@ name: 飞书下班祝福
 
 on:
   workflow_dispatch:
+    inputs:
+      send_messages:
+        description: '发送真实群消息（仅测试 Token 时不要勾选）'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   send-off-work:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - name: 获取仓库代码
+        uses: actions/checkout@v4
 
       - name: 安装 Python
         uses: actions/setup-python@v5
@@ -27,57 +35,37 @@ jobs:
           echo "🔍 Workflow 名称: ${{ github.workflow }}"
           echo "🔍 Run ID: ${{ github.run_id }}"          
 
-      # 新增的检查步骤，就放在这里
-      - name: 检查飞书接口连通性（不携带密钥）
-        run: |
-          python - <<'PY'
-          import requests
-
-          url = (
-              "https://open.feishu.cn/open-apis/"
-              "auth/v3/tenant_access_token/internal"
-          )
-
-          try:
-              response = requests.post(
-                  url,
-                  json={},
-                  timeout=(10, 30),
-                  allow_redirects=False,
-              )
-
-              print("HTTP 状态:", response.status_code)
-              print(
-                  "响应类型:",
-                  response.headers.get("Content-Type")
-              )
-              print("响应长度:", len(response.content), "字节")
-
-              try:
-                  data = response.json()
-              except ValueError:
-                  print("响应不是 JSON；不输出原始正文")
-              else:
-                  if isinstance(data, dict):
-                      code = data.get("code")
-                      print(
-                          "业务错误码:",
-                          code
-                          if type(code) is int
-                          else "缺失或格式异常"
-                      )
-                  else:
-                      print("响应是 JSON，但不是对象")
-
-          except requests.RequestException as exc:
-              print("网络异常类型:", type(exc).__name__)
-          PY          
-
-      - name: 发送消息
-        # 临时关闭发送，避免诊断时向群里发送消息
-        if: ${{ false }}
+      - name: 仅验证真实 Token（不发送消息）
+        if: ${{ !inputs.send_messages }}
+        shell: python
         env:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
         run: |
-          python send_feishu.py          
+          import os
+          import sys
+          import send_feishu
+
+          app_id = os.environ.get("FEISHU_APP_ID")
+          app_secret = os.environ.get("FEISHU_APP_SECRET")
+
+          if not app_id or not app_secret:
+              print("❌ 缺少 FEISHU_APP_ID 或 FEISHU_APP_SECRET")
+              sys.exit(1)
+
+          print("🔑 验证真实 Token，不发送群消息...")
+          token = send_feishu.get_token(app_id, app_secret)
+
+          if not isinstance(token, str) or not token.strip():
+              print("❌ 未获取到有效 Token")
+              sys.exit(1)
+
+          print("✅ Token 获取成功；本次测试结束，未发送群消息")          
+
+      - name: 发送消息
+        if: ${{ inputs.send_messages }}
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+        run: |
+          python send_feishu.py       
