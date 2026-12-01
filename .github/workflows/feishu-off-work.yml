@@ -18,7 +18,7 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
-          pip install requests          
+          python -m pip install requests          
 
       - name: 检查触发信息
         run: |
@@ -27,7 +27,55 @@ jobs:
           echo "🔍 Workflow 名称: ${{ github.workflow }}"
           echo "🔍 Run ID: ${{ github.run_id }}"          
 
+      # 新增的检查步骤，就放在这里
+      - name: 检查飞书接口连通性（不携带密钥）
+        run: |
+          python - <<'PY'
+          import requests
+
+          url = (
+              "https://open.feishu.cn/open-apis/"
+              "auth/v3/tenant_access_token/internal"
+          )
+
+          try:
+              response = requests.post(
+                  url,
+                  json={},
+                  timeout=(10, 30),
+                  allow_redirects=False,
+              )
+
+              print("HTTP 状态:", response.status_code)
+              print(
+                  "响应类型:",
+                  response.headers.get("Content-Type")
+              )
+              print("响应长度:", len(response.content), "字节")
+
+              try:
+                  data = response.json()
+              except ValueError:
+                  print("响应不是 JSON；不输出原始正文")
+              else:
+                  if isinstance(data, dict):
+                      code = data.get("code")
+                      print(
+                          "业务错误码:",
+                          code
+                          if type(code) is int
+                          else "缺失或格式异常"
+                      )
+                  else:
+                      print("响应是 JSON，但不是对象")
+
+          except requests.RequestException as exc:
+              print("网络异常类型:", type(exc).__name__)
+          PY          
+
       - name: 发送消息
+        # 临时关闭发送，避免诊断时向群里发送消息
+        if: ${{ false }}
         env:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
